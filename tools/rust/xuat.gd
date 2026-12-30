@@ -9,6 +9,7 @@ var dir := ""
 func run(d: String) -> void:
 	dir = d
 	Gfx.level = 3
+	CityMap.old = true
 	city()
 	models()
 

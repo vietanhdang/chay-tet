@@ -342,7 +342,7 @@ func _rules(delta: float) -> void:
 	var end_d: float = min(ne.t, 1.0 - ne.t) * ed.len
 	var straight: bool = absf(al) > 0.75 and end_d > 20.0 and ed.kind != CityMap.Kind.ALLEY
 	var lat: float = (b.position - ne.point).dot((dir if al > 0.0 else -dir).cross(Vector3.UP))
-	var half: float = CityMap.WIDTH[ed.kind] * 0.5
+	var half: float = CityMap.road_w(ed) * 0.5
 	var ok_here := _near_target()
 	# đường lớn hai chiều kẻ vạch đôi liền: cắt ngang hoặc cưỡi lên vạch đều là lỗi
 	var solid: bool = straight and ed.oneway == 0 and ed.kind == CityMap.Kind.MAIN and b.speed > 1.5 and not ok_here

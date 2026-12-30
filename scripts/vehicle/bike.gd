@@ -12,7 +12,7 @@ signal hit_vehicle(v: Dictionary, rel: float)
 signal hit_person(ent: Dictionary, at_speed: float)
 
 const MAX_SPEED := 15.5      # m/s ~ 56 km/h
-const ACCEL := 3.4
+const ACCEL := 5.0
 const BRAKE := 8.5
 const DRAG := 0.55
 const REV_SPEED := 2.2       # lùi bằng chân, chậm thôi
@@ -56,7 +56,14 @@ var rider_shirt := Color("#e8711a")
 var pass_color := Color("#c0392b")
 var pass_female := false
 
+# Vật lý chạy 60 nhịp/giây còn màn hình vẽ theo nhịp riêng: hình xe và máy quay dùng vị trí đã bù cho khớp từng khung.
+var view_pos := Vector3.ZERO
+var view_yaw := 0.0
+var _step := Vector3.ZERO    # nhịp vật lý vừa rồi đi được bao nhiêu
+var _yaw_step := 0.0
+
 func _ready() -> void:
+	process_priority = -10       # chạy trước máy quay
 	_lean_node = Node3D.new()
 	add_child(_lean_node)
 	_mesh = MeshInstance3D.new()
@@ -100,8 +107,29 @@ func place(p: Vector3, heading: Vector3) -> void:
 	position = Vector3(p.x, 0, p.z)
 	yaw = atan2(heading.x, heading.z)
 	speed = 0.0
+	sync_view()
 	if _lean_node:
+		_lean_node.position = Vector3(0, _lean_node.position.y, 0)
 		_lean_node.rotation = Vector3(0, yaw, 0)      # đang tạm dừng vẫn phải quay đúng hướng
+
+func sync_view() -> void:
+	## Xe vừa được dời chỗ: hình xe về đúng vị trí, không trượt từ chỗ cũ sang.
+	_step = Vector3.ZERO
+	_yaw_step = 0.0
+	view_pos = position
+	view_yaw = yaw
+
+func _process(delta: float) -> void:
+	if map == null:
+		return
+	var f := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	view_pos = position + _step * f
+	view_yaw = yaw + _yaw_step * f
+	var d := minf(delta, 0.05)
+	lean = lerpf(lean, steer * clampf(speed / MAX_SPEED, 0.0, 1.0) * 0.46, 1.0 - exp(-d * 9.0))
+	_lean_node.rotation = Vector3(0, view_yaw, lean)
+	# leo, xuống bậc vỉa hè cao 16 cm
+	_lean_node.position = Vector3(view_pos.x - position.x, move_toward(_lean_node.position.y, 0.16 if _on_walk else 0.0, d * 1.2), view_pos.z - position.z)
 
 func back_to_road(heading: Vector3 = Vector3.ZERO) -> void:
 	## Phím R: dựng xe lại giữa làn phải khi bị kẹt.
@@ -114,7 +142,7 @@ func back_to_road(heading: Vector3 = Vector3.ZERO) -> void:
 		d = -d
 	if map.is_wrong_way(ne.edge, d):
 		d = -d
-	var off := CityMap.WIDTH[map.edges[ne.edge].kind] * (0.0 if map.edges[ne.edge].oneway != 0 else 0.22) as float
+	var off := CityMap.road_w(map.edges[ne.edge]) * (0.0 if map.edges[ne.edge].oneway != 0 else 0.22) as float
 	place(ne.point + d.cross(Vector3.UP) * off, d)
 	steer = 0.0
 
@@ -153,8 +181,9 @@ func _physics_process(delta: float) -> void:
 			var diff := wrapf(want - yaw, -PI, PI)
 			st = clamp(-diff * 2.2, -1.0, 1.0)
 	# đánh lái: dương = phải
-	# vào lái từ từ, trả lái nhanh hơn, để nhấp phím không bị giật
-	var rate := 2.2 if abs(st) > abs(steer) and st * steer >= 0.0 else 4.0
+	# chạm phím thì nhích nhẹ, giữ phím thì tay lái vào càng lúc càng nhanh; trả lái luôn nhanh hơn vào lái
+	_steer_t = _steer_t + delta if absf(st) > 0.15 and st * steer >= 0.0 else 0.0
+	var rate := minf(1.8 + 20.0 * _steer_t, 9.0) * lerpf(1.1, 0.85, clampf(speed / MAX_SPEED, 0.0, 1.0)) if abs(st) > abs(steer) and st * steer >= 0.0 else 12.0
 	if using_assist and abs(st) > 0.0:
 		rate = 4.0
 	steer = move_toward(steer, st, delta * rate)
@@ -188,7 +217,7 @@ func _physics_process(delta: float) -> void:
 	if thr == 0.0 and brk == 0.0 and abs(speed) < 0.15:
 		speed = 0.0
 	# rẽ
-	var turn_rate: float = lerp(1.5, 0.5, pow(clamp(speed / MAX_SPEED, 0.0, 1.0), 0.8))
+	var turn_rate: float = lerp(1.75, 0.56, pow(clamp(speed / MAX_SPEED, 0.0, 1.0), 0.8))
 	# gần như đứng yên mà vẫn giữ ga: chống chân xoay xe tại chỗ (thay cho số lùi)
 	turn_rate *= -1.0 if speed < -0.05 else 1.0      # lùi thì đuôi xe đi về phía bẻ lái
 	# đứng yên bẻ lái: chống chân xoay xe tại chỗ, không cần ga
@@ -196,15 +225,15 @@ func _physics_process(delta: float) -> void:
 	if not input_enabled or frozen > 0.0:
 		pivot = 0.0
 	turn_rate *= clamp(max(absf(speed) / 1.6 if speed < 0.0 else speed / 2.2, pivot), 0.0, 1.0)
+	var yaw_was := yaw
 	yaw -= steer * turn_rate * delta
-	lean = lerp(lean, steer * clamp(speed / MAX_SPEED, 0.0, 1.0) * 0.42, delta * 4.0)
-	_lean_node.rotation = Vector3(0, yaw, lean)
 	_unstick(thr, delta)
-	# leo, xuống bậc vỉa hè cao 16 cm
-	_lean_node.position.y = move_toward(_lean_node.position.y, 0.16 if on_sidewalk(position) else 0.0, delta * 1.2)
+	_on_walk = on_sidewalk(position)
 	# di chuyển
 	var nxt := position + forward() * speed * delta
 	nxt = _collide_world(nxt, delta)
+	_step = nxt - position
+	_yaw_step = wrapf(yaw - yaw_was, -PI, PI)
 	position = nxt
 	# đo phanh gấp
 	last_decel = (_prev_speed - speed) / max(delta, 0.0001)
@@ -236,6 +265,8 @@ func _physics_process(delta: float) -> void:
 	current_edge = ne.edge
 
 var _jolt := 0.0
+var _on_walk := false
+var _steer_t := 0.0          # đã giữ phím lái về một phía bao lâu
 
 func _bumps_at(p: Vector3) -> Array:
 	if _bumps.is_empty() and not potholes.is_empty():
@@ -271,7 +302,7 @@ func on_sidewalk(p: Vector3) -> bool:
 	for e in map.edges_near(p):
 		var ed: Dictionary = map.edges[e]
 		var pr := map.project(p, e)
-		if pr.dist <= CityMap.WIDTH[ed.kind] * 0.5:
+		if pr.dist <= CityMap.road_w(ed) * 0.5:
 			return false
 		if ed.kind == CityMap.Kind.ALLEY or ed.kind == CityMap.Kind.BRIDGE or pr.dist > map.half_corridor(e):
 			continue

@@ -296,7 +296,7 @@ func known_alleys_dict() -> Dictionary:
 
 # ------------------------------------------------------------------ lưu
 func save() -> void:
-	if s.get("free", false):      # chạy tự do không đụng tới lượt chơi đang lưu
+	if testing or s.get("free", false):      # bài đo và chạy tự do không đụng tới lượt chơi đang lưu
 		return
 	s.saved_at = Time.get_unix_time_from_system()
 	_last = JSON.stringify(s)
@@ -307,6 +307,7 @@ func save() -> void:
 	if OS.has_feature("web"):      # bản sao ghi ngay lập tức, phòng khi trang bị tắt trước lúc tệp kịp lưu
 		JavaScriptBridge.eval("try{localStorage.setItem('chaytet_save',%s)}catch(e){}" % JSON.stringify(_last))
 
+var testing := false   # đang chụp ảnh, đo độ mượt, soát bản đồ
 var _last := ""        # bản lưu gần nhất; giữa cuốc xe thì đây là lúc vừa nhận cuốc
 
 func _read_save() -> Dictionary:
@@ -337,8 +338,9 @@ func save_label() -> String:
 	var m := int(d.clock) % (24 * 60)
 	return "%s, %s, %02d:%02d, ví %s" % [d.name, DAY_LABELS[clampi(int(d.day), 0, 7)], m / 60, m % 60, fmt_money(int(d.money))]
 
-func saved_at() -> Variant:
-	return _read_save().get("at")
+func saved_at(map: String) -> Variant:
+	var d := _read_save()
+	return d.get("at") if d.get("map", "cu") == map else null
 
 func clear_save() -> void:
 	_last = ""

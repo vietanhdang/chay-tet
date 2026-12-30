@@ -133,8 +133,8 @@ func _try_spawn() -> void:
 	var dir := map.edge_dir(ne.edge)
 	var side := 1.0 if rng.randf() < 0.5 else -1.0
 	var right := dir.cross(Vector3.UP) * side
-	var half: float = CityMap.WIDTH[ed.kind] * 0.5
-	var walk: float = half + CityMap.SIDEWALK[ed.kind] * 0.45
+	var half: float = CityMap.road_w(ed) * 0.5
+	var walk: float = half + CityMap.walk_w(ed) * 0.45
 	var x := rng.randf()
 	if ed.kind == CityMap.Kind.ALLEY or x < 0.68:
 		# đi dọc vỉa hè

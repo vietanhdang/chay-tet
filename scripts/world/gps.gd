@@ -167,7 +167,7 @@ func assist_point(p: Vector3, ahead: float) -> Vector3:
 			var ne := map.nearest_edge(pt)
 			var off := 0.0
 			if ne.edge >= 0 and map.edges[ne.edge].oneway == 0 and map.edges[ne.edge].kind != CityMap.Kind.ALLEY:
-				off = CityMap.WIDTH[map.edges[ne.edge].kind] * 0.25
+				off = CityMap.road_w(map.edges[ne.edge]) * 0.25
 			return pt + right * off
 		left -= d
 		q = seg_end
@@ -263,7 +263,7 @@ func _to_right_lane(pts: Array[Vector3]) -> Array[Vector3]:
 		var ne := map.nearest_edge((clean[i] + clean[i + 1]) * 0.5)
 		var off := 0.0
 		if ne.edge >= 0 and map.edges[ne.edge].oneway == 0 and map.edges[ne.edge].kind != CityMap.Kind.ALLEY:
-			off = CityMap.WIDTH[map.edges[ne.edge].kind] * 0.25
+			off = CityMap.road_w(map.edges[ne.edge]) * 0.25
 		dirs.append(d)
 		offs.append(d.cross(Vector3.UP) * off)
 	var out: Array[Vector3] = [clean[0] + offs[0]]

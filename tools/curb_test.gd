@@ -45,6 +45,8 @@ func run() -> void:
 				var road: float = CityMap.WIDTH[kind] * 0.5 - 0.3
 				var ok := false
 				while t < 6.0:
+					if m.screens.is_open(): m.screens.close()      # sự kiện dọc đường bật bảng giữa bài thử thì đóng lại
+					if get_tree().paused: get_tree().paused = false
 					var off: Vector3 = b.position - mid
 					if absf(off.dot(out)) < road and b.speed > 1.0:
 						ok = true
@@ -57,7 +59,9 @@ func run() -> void:
 					await get_tree().physics_frame
 					t += 1.0 / 60.0
 				for k in [KEY_UP, KEY_LEFT, KEY_RIGHT]: key(k, false)
-				if not ok: bad += 1
+				if not ok:
+					bad += 1
+					print("   tạm dừng %s, bảng %s, đơ %.1f, khóa lái %s, cuốc %s, đang gõ %s" % [get_tree().paused, m.screens.current, b.frozen, not b.input_enabled, m.director.state, Inputs.typing])
 				print("%s loại %d, đầu xe chĩa vào tường %d độ%s: %.1f s, tốc độ %.1f" % ["ĐẠT " if ok else "KẸT ", kind, deg, ["", ", có người chắn", ", hàng xe chắn"][block], t, b.speed])
 	print("KẾT QUẢ: ", bad, " kẹt")
 	get_tree().quit()

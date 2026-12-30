@@ -13,7 +13,8 @@ const RAIL_COLS := [Color("#2f4f3f"), Color("#f2f0ea"), Color("#3b3b3b"), Color(
 const SIGN_POOL := 28 # các ô đầu của bảng chữ là biển hiệu cửa hàng thường
 
 static func build(kit: MeshKit, signs: MeshKit, xf: Transform3D, w: float, depth: float, dist: String,
-		rng: RandomNumberGenerator, road_kind: int, pal: Array, fine: MeshKit) -> void:
+		rng: RandomNumberGenerator, road_kind: int, pal: Array, fine: MeshKit, real := {}) -> void:
+	## real: {floors, col, tiled} khi thân và mái đã dựng theo hình nền thật, ở đây chỉ còn mặt tiền.
 	if dist == "donganh" and w > 13.0:
 		_factory(kit, xf, w, depth, rng)
 		return
@@ -31,13 +32,18 @@ static func build(kit: MeshKit, signs: MeshKit, xf: Transform3D, w: float, depth
 		"donganh": floors = rng.randi_range(1, 3)
 	if road_kind == CityMap.Kind.ALLEY:
 		floors = max(2, floors - 1)
+	floors = real.get("floors", floors)
 	var H := floors * FLOOR_H + 0.4
 	var col: Color = pal[rng.randi() % pal.size()]
 	col = col.lerp(Color("#d9cdb4"), rng.randf_range(0.1, 0.45)).lightened(rng.randf_range(-0.08, 0.04))
+	col = real.get("col", col)
 	var ww := w - 0.04
 	# thân nhà
 	kit.tag = 0.2
-	kit.box(xf * Transform3D(Basis(), Vector3(0, H * 0.5, depth * 0.5)), Vector3(ww, H, depth), col, 0.0, true, false, col.darkened(0.25))
+	if real.is_empty():
+		kit.box(xf * Transform3D(Basis(), Vector3(0, H * 0.5, depth * 0.5)), Vector3(ww, H, depth), col, 0.0, true, false, col.darkened(0.25))
+	else:
+		_face(kit, xf, Vector2(0, H * 0.5), Vector2(w, H), 0.0, col)
 	var front := -0.03
 	var trim := col.lerp(Color("#f4efe2"), 0.55)
 	# hai mép nhà nổi gờ, gờ ngang phân tầng
@@ -158,23 +164,27 @@ static func build(kit: MeshKit, signs: MeshKit, xf: Transform3D, w: float, depth
 		if rng.randf() < 0.3:
 			sol.box(xf * Transform3D(Basis(), Vector3(ww * 0.32, y0 + 2.6, -0.3)), Vector3(0.8, 0.55, 0.3), Color("#e6e6e2"))
 	# mái
-	if dist == "phoco" and rng.randf() < 0.7:
+	if real.get("tiled", false):
+		return
+	if not real.is_empty():
+		depth = 0.0
+	elif dist == "phoco" and rng.randf() < 0.7:
 		kit.tag = 0.8
 		_fade(kit, xf, Vector3(-ww * 0.5, H, -0.03), Vector3(ww * 0.5, H, -0.03), Vector3(0, -1.0, 0), 0.7)
 		kit.prism_roof(xf * Transform3D(Basis(), Vector3(0, H, depth * 0.5)), Vector3(ww + 0.3, 2.2, depth + 0.4), Color("#a8553a"))
 		kit.tag = 0.0
-	else:
-		# tường mái thấp
-		kit.box(xf * Transform3D(Basis(), Vector3(0, H + 0.45, 0.1)), Vector3(ww, 0.9, 0.2), col.darkened(0.05))
-		kit.box(xf * Transform3D(Basis(), Vector3(0, H + 0.02, -0.12)), Vector3(ww + 0.04, 0.16, 0.34), trim, 0.0, true, true)
-		kit.box(xf * Transform3D(Basis(), Vector3(0, H + 0.94, 0.08)), Vector3(ww + 0.04, 0.08, 0.32), trim, 0.0, true, true)
-		_fade(kit, xf, Vector3(-ww * 0.5, H - 0.06, -0.03), Vector3(ww * 0.5, H - 0.06, -0.03), Vector3(0, -0.7, 0), 0.6)
-		if rng.randf() < 0.65:
-			kit.cylinder(xf * Vector3(rng.randf_range(-ww * 0.25, ww * 0.25), H, depth * 0.6), 0.6, 1.3, Color("#d0d3d6"), 7)
-		if rng.randf() < 0.3:
-			kit.box(xf * Transform3D(Basis(), Vector3(-ww * 0.2, H + 1.4, depth * 0.3)), Vector3(ww * 0.5, 2.8, depth * 0.3), col.darkened(0.08))
-		if rng.randf() < 0.25:
-			kit.boxp(xf * Vector3(ww * 0.3, H + 1.5, depth * 0.4), Vector3(0.05, 3.0, 0.05), Color("#777777"))
+		return
+	# tường mái thấp
+	kit.box(xf * Transform3D(Basis(), Vector3(0, H + 0.45, 0.1)), Vector3(ww, 0.9, 0.2), col.darkened(0.05))
+	kit.box(xf * Transform3D(Basis(), Vector3(0, H + 0.02, -0.12)), Vector3(ww + 0.04, 0.16, 0.34), trim, 0.0, true, true)
+	kit.box(xf * Transform3D(Basis(), Vector3(0, H + 0.94, 0.08)), Vector3(ww + 0.04, 0.08, 0.32), trim, 0.0, true, true)
+	_fade(kit, xf, Vector3(-ww * 0.5, H - 0.06, -0.03), Vector3(ww * 0.5, H - 0.06, -0.03), Vector3(0, -0.7, 0), 0.6)
+	if depth > 0.0 and rng.randf() < 0.65:
+		kit.cylinder(xf * Vector3(rng.randf_range(-ww * 0.25, ww * 0.25), H, depth * 0.6), 0.6, 1.3, Color("#d0d3d6"), 7)
+	if depth > 0.0 and rng.randf() < 0.3:
+		kit.box(xf * Transform3D(Basis(), Vector3(-ww * 0.2, H + 1.4, depth * 0.3)), Vector3(ww * 0.5, 2.8, depth * 0.3), col.darkened(0.08))
+	if rng.randf() < 0.25:
+		kit.boxp(xf * Vector3(ww * 0.3, H + 1.5, depth * 0.4), Vector3(0.05, 3.0, 0.05), Color("#777777"))
 
 static func _fade(kit: MeshKit, xf: Transform3D, a: Vector3, b: Vector3, off: Vector3, k: float) -> void:
 	## Dải bóng mềm: đậm ở cạnh a-b, tan dần theo hướng off.

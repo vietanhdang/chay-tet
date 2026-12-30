@@ -126,8 +126,149 @@ var adj: Array = []                      # danh sách cạnh kề theo nút
 var _grid := {}                          # băm không gian cho đoạn đường
 const CELL := 60.0
 
+# ---------------------------------------------------------------- bản đồ thật
+# Khu thử lấy từ OpenStreetMap, do tools/map_real.py tạo. Muốn chơi bản đồ thu gọn cũ: -- --old-map
+const REAL_FILE := "res://assets/map/ho_guom.json"
+static var old := false                  # bộ xuất cho bản Rust vẫn dùng bản đồ thu gọn cũ
+static var real := {}                    # rỗng = đang dùng bản đồ thu gọn cũ
+static var water: Array[Dictionary] = [] # {ring, box, river, name}: mặt nước thật, đã chừa chỗ cho đường ven bờ
+
 func _init() -> void:
-	_build()
+	real = {}
+	water.clear()
+	if not old and not "--old-map" in OS.get_cmdline_user_args():
+		_load_real()
+	else:
+		_build()
+
+static func road_w(ed: Dictionary) -> float:
+	## Bề ngang lòng đường của một đoạn phố.
+	return ed.get("w", WIDTH[ed.kind])
+
+static func walk_w(ed: Dictionary) -> float:
+	return ed.get("sw", SIDEWALK[ed.kind])
+
+func _load_real() -> void:
+	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(REAL_FILE))
+	if not d is Dictionary:
+		push_error("không đọc được %s, dùng bản đồ cũ" % REAL_FILE)
+		_build()
+		return
+	real = d
+	for p in d.nodes:
+		nodes.append(Vector3(p[0], 0, p[1]))
+		node_land.append(1)
+		adj.append([])
+	for e in d.edges:
+		var id := _add_edge(int(e[0]), int(e[1]), int(e[2]), d.names[int(e[3])], int(e[4]), false)
+		if e.size() > 5:      # bề ngang đo từ nhà hai bên phố
+			edges[id].w = float(e[5])
+			edges[id].sw = float(e[6])
+	for a in d.districts:
+		a.poly = _ring(a.ring)
+	_cut_water()
+	for e in edges.size():
+		_index_edge(e)
+
+static func _ring(pts: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in pts:
+		out.append(Vector2(p[0], p[1]))
+	return out
+
+func _cut_water() -> void:
+	## Thu nhỏ thành phố mà đường vẫn rộng như cũ thì đường ven hồ sẽ đè lên nước: lùi bờ nước ra khỏi vỉa hè.
+	for w in real.water:
+		var parts: Array = [_ring(w.ring)]
+		for ed in edges:
+			if ed.kind == Kind.BRIDGE:
+				continue
+			var a := Vector2(nodes[ed.a].x, nodes[ed.a].z)
+			var b := Vector2(nodes[ed.b].x, nodes[ed.b].z)
+			var strip: Array = Geometry2D.offset_polyline(PackedVector2Array([a, b]), road_w(ed) * 0.5 + walk_w(ed) + (2.5 if real.scale > 1.5 else 0.4), Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND)
+			var box := _bounds(strip[0])
+			var next: Array = []
+			for part in parts:
+				if box.intersects(_bounds(part)):
+					next.append_array(_clip_no_hole(part, strip[0]))
+				else:
+					next.append(part)
+			parts = next
+		for part in parts:
+			# mảnh vụn sót lại giữa các con đường thì lấp luôn
+			if _area(part) > 250.0:
+				water.append({"ring": part, "box": _bounds(part), "river": w.river, "name": w.name})
+
+static func _clip_no_hole(part: PackedVector2Array, strip: PackedVector2Array) -> Array:
+	## Đường nằm lọt giữa hồ (đảo Ngũ Xã) sẽ khoét một lỗ: chẻ đôi mặt nước qua chỗ đó để không mảnh nào có lỗ.
+	var res: Array = Geometry2D.clip_polygons(part, strip)
+	if not res.any(func(p): return Geometry2D.is_polygon_clockwise(p)):
+		return res
+	var box := _bounds(part).grow(1.0)
+	var x := _bounds(strip).get_center().x
+	res = []
+	for half in [Rect2(box.position, Vector2(x - box.position.x, box.size.y)), Rect2(Vector2(x, box.position.y), Vector2(box.end.x - x, box.size.y))]:
+		var frame := PackedVector2Array([half.position, Vector2(half.end.x, half.position.y), half.end, Vector2(half.position.x, half.end.y)])
+		for piece in Geometry2D.intersect_polygons(part, frame):
+			res.append_array(Geometry2D.clip_polygons(piece, strip))
+	return res
+
+static func _bounds(ring: PackedVector2Array) -> Rect2:
+	var r := Rect2(ring[0], Vector2.ZERO)
+	for p in ring:
+		r = r.expand(p)
+	return r
+
+static func _area(ring: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in ring.size():
+		s += ring[i - 1].cross(ring[i])
+	return absf(s) * 0.5
+
+static func _in_water(p: Vector2, margin: float, river_only: bool = false) -> bool:
+	## margin > 0: tính cả dải bờ rộng chừng ấy; margin < 0: chỉ tính phần đã cách bờ chừng ấy.
+	for w in water:
+		if river_only and not w.river or not w.box.grow(maxf(margin, 0.0)).has_point(p):
+			continue
+		var inside := Geometry2D.is_point_in_polygon(p, w.ring)
+		if margin == 0.0 or inside == (margin > 0.0):
+			if inside:
+				return true
+			continue
+		var shore := INF
+		for i in w.ring.size():
+			shore = minf(shore, _seg_dist(p, w.ring[i - 1], w.ring[i]))
+		if inside and shore >= -margin or not inside and shore <= margin:
+			return true
+	return false
+
+func is_bend(n: int) -> bool:
+	## Chỗ phố chỉ uốn cong chứ không giao với phố nào (bản đồ cũ không có nút kiểu này).
+	return not real.is_empty() and adj[n].size() == 2
+
+func area_rect() -> Rect2:
+	## Khung của khu thật, tâm ở gốc tọa độ.
+	var s := Vector2(real.size[0], real.size[1])
+	return Rect2(-s * 0.5, s)
+
+static func reach() -> float:
+	## Khách vãng lai ở xa cỡ nào so với bản đồ cũ: đường thật phải vòng nhiều hơn nên lấy khách gần hơn cho cuốc vừa sức.
+	return 1.0 if real.is_empty() else 0.6
+
+func route_len(a: Vector3, b: Vector3) -> float:
+	var path := find_path(nearest_node(a), nearest_node(b), {})
+	var l := 0.0
+	for i in path.size() - 1:
+		l += nodes[path[i]].distance_to(nodes[path[i + 1]])
+	return l
+
+static func tag() -> String:
+	## Bản đồ nào: tọa độ trong bản lưu chỉ dùng lại được trên đúng bản đồ đó.
+	return "cu" if real.is_empty() else "ho_guom"
+
+func landmark_here(id: String) -> bool:
+	## Bản đồ thật mới có một khu: mốc ở ngoài khu chỉ còn điểm đón ở mép, không dựng công trình.
+	return real.is_empty() or int(real.landmarks[id][2]) == 1
 
 static func idx(i: int, j: int) -> int:
 	return j * COLS + i
@@ -143,6 +284,14 @@ static func hash01(a: int, b: int, salt: int = 0) -> float:
 # ---------------------------------------------------------------- nước
 static func dist_to_river(p: Vector2) -> float:
 	var best := 1e9
+	if not real.is_empty():
+		for w in water:
+			if w.river:
+				if Geometry2D.is_point_in_polygon(p, w.ring):
+					return 0.0
+				for i in w.ring.size():
+					best = minf(best, _seg_dist(p, w.ring[i - 1], w.ring[i]))
+		return best
 	for k in RIVER.size() - 1:
 		best = min(best, _seg_dist(p, RIVER[k], RIVER[k + 1]))
 	return best
@@ -155,6 +304,8 @@ static func in_lake(p: Vector2, margin: float = 0.0) -> bool:
 	return false
 
 static func is_water(p: Vector2, margin: float = 0.0) -> bool:
+	if not real.is_empty():
+		return _in_water(p, margin)
 	return dist_to_river(p) < RIVER_W * 0.5 + margin or in_lake(p, margin)
 
 static func _seg_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
@@ -176,12 +327,22 @@ static func river_side(p: Vector2) -> int:
 	return side
 
 func district_at(p: Vector2) -> String:
+	if not real.is_empty():
+		for a in real.districts:
+			if Geometry2D.is_point_in_polygon(p, a.poly):
+				return a.id
+		return "dongda"
 	for d in DISTRICTS:
 		if d.rect.has_point(p):
 			return d.id
 	return "thanhxuan"
 
 func district_name(p: Vector2) -> String:
+	if not real.is_empty():
+		for a in real.districts:
+			if Geometry2D.is_point_in_polygon(p, a.poly):
+				return a.name
+		return "Hà Nội"
 	for d in DISTRICTS:
 		if d.rect.has_point(p):
 			return d.name
@@ -409,8 +570,7 @@ func nearest_edge(p: Vector3, include_hidden: bool = true) -> Dictionary:
 	return best
 
 func half_corridor(e: int) -> float:
-	var k: int = edges[e].kind
-	return WIDTH[k] * 0.5 + SIDEWALK[k]
+	return road_w(edges[e]) * 0.5 + walk_w(edges[e])
 
 func is_drivable(p: Vector3, radius: float = 0.5) -> bool:
 	for e in edges_near(p):
@@ -446,6 +606,8 @@ func can_travel(e: int, from: int) -> bool:
 	if ow == 0:
 		return true
 	var ed: Dictionary = edges[e]
+	if not real.is_empty():      # bản đồ thật ghi thẳng chiều đi từ a sang b
+		return from == ed.a
 	# hướng cho phép: tăng chỉ số lưới => từ nút có chỉ số i/j nhỏ hơn sang lớn hơn
 	var dd: Vector3 = nodes[ed.b] - nodes[ed.a]
 	var forward_ab := (dd.x + dd.z) > 0.0
@@ -528,6 +690,8 @@ func curb_of(id: String) -> Dictionary:
 	return landmark_curb.get(id, curb_point(landmark_pos(id)))
 
 func landmark_pos(id: String) -> Vector3:
+	if not real.is_empty():
+		return Vector3(real.landmarks[id][0], 0, real.landmarks[id][1])
 	var p: Vector2 = LANDMARKS[id].pos
 	return Vector3(p.x, 0, p.y)
 
@@ -540,7 +704,7 @@ func curb_point(p: Vector3) -> Dictionary:
 	var d := edge_dir(e)
 	var right := d.cross(Vector3.UP)
 	var side := 1.0 if (p - ne.point).dot(right) >= 0.0 else -1.0
-	var w: float = WIDTH[edges[e].kind] * 0.5
+	var w: float = road_w(edges[e]) * 0.5
 	var t: float = clamp(ne.t, 0.15, 0.85)
 	var q: Vector3 = nodes[edges[e].a].lerp(nodes[edges[e].b], t)
 	return {"pos": q + right * side * (w + 1.0), "road": q + right * side * (w - 1.6), "edge": e, "side": side}

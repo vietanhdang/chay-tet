@@ -127,7 +127,7 @@ func _build_lights() -> void:
 			var d: Vector3 = (map.nodes[o] - c).normalized()
 			var right := d.cross(Vector3.UP)
 			# cột đèn ở góc bên phải của làn đi vào nút giao
-			var base = c + d * (r + 0.8) - right * (CityMap.WIDTH[map.edges[e].kind] * 0.5 + 0.9)
+			var base = c + d * (maxf(r, city.arm_trim(e, n)) + 0.8) - right * (CityMap.road_w(map.edges[e]) * 0.5 + 0.9)
 			kit.boxp(base + Vector3.UP * 2.0, Vector3(0.16, 4.0, 0.16), Color("#3a3a3a"))
 			kit.boxp(base + Vector3.UP * 4.0, Vector3(0.45, 1.25, 0.35), Color("#1b1b1b"), atan2(d.x, d.z))
 			var axis := "ns" if abs(d.z) > abs(d.x) else "ew"
@@ -290,7 +290,7 @@ func _spawn() -> void:
 		var from: int = ed.a if rng.randf() < 0.5 else ed.b
 		if not map.can_travel(e, from):
 			from = map.other(e, from)
-		var half: float = CityMap.WIDTH[ed.kind] * 0.5
+		var half: float = CityMap.road_w(ed) * 0.5
 		var lane: float
 		if kd.alley:
 			lane = rng.randf_range(0.2, 0.9) * half
@@ -335,7 +335,7 @@ func _place(v: Dictionary) -> void:
 	var dir := (b - a).normalized()
 	var right := dir.cross(Vector3.UP)
 	var lane: float = v.lane + v.shift
-	var half: float = CityMap.WIDTH[ed.kind] * 0.5
+	var half: float = CityMap.road_w(ed) * 0.5
 	if v.habit == "wrong" and ed.oneway == 0 and ed.kind != CityMap.Kind.ALLEY:
 		lane = -half * 0.93
 	elif v.habit == "walk" and ed.kind in [CityMap.Kind.MAIN, CityMap.Kind.STREET] and v.s > 14.0 and v.s < ed.len - 14.0:
@@ -402,8 +402,8 @@ func _choose_next(v: Dictionary) -> bool:
 	if pick < 0: pick = _pick_next(v)
 	if pick < 0:
 		return false
-	var old_half: float = CityMap.WIDTH[map.edges[v.e].kind] * 0.5
-	var nh: float = CityMap.WIDTH[map.edges[pick].kind] * 0.5
+	var old_half: float = CityMap.road_w(map.edges[v.e]) * 0.5
+	var nh: float = CityMap.road_w(map.edges[pick]) * 0.5
 	v.lane = clamp(v.lane / max(0.1, old_half) * nh, -nh * 0.9, nh * 0.9)
 	v.shift_t = 0.0
 	if not kd.alley:
@@ -462,7 +462,7 @@ func start_jam(e: int, from: int) -> void:
 	var ed: Dictionary = map.edges[e]
 	var to := map.other(e, from)
 	jam = {"e": e, "from": from, "t": rng.randf_range(70.0, 120.0)}
-	var half: float = CityMap.WIDTH[ed.kind] * 0.5
+	var half: float = CityMap.road_w(ed) * 0.5
 	var lanes: Array = [0.24, 0.52, 0.8] if ed.kind == CityMap.Kind.MAIN else [0.3, 0.72]
 	var s0: float = ed.len - city.node_radius(to) - 3.0
 	var n := int((26 if ed.kind == CityMap.Kind.MAIN else 16) * clampf(Gfx.q("crowd") + 0.2, 0.6, 1.1))
@@ -630,7 +630,7 @@ func _process(delta: float) -> void:
 
 func _dodge(v: Dictionary, other_lat: float, ed: Dictionary) -> void:
 	## Lách sang bên còn trống, không vượt quá mép đường.
-	var half: float = CityMap.WIDTH[ed.kind] * 0.5
+	var half: float = CityMap.road_w(ed) * 0.5
 	var here: float = v.lane + v.shift
 	var lo := -half * 0.85 if ed.oneway != 0 else (-half * 0.3)
 	var hi := half * 0.92

@@ -1,0 +1,3 @@
+# Godot luôn ghi các tệp này bằng LF; giữ LF để git trên Windows không báo thay đổi giả.
+*.import text eol=lf
+*.uid text eol=lf

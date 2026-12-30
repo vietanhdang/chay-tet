@@ -26,7 +26,7 @@ func _process(delta: float) -> void:
 func _to_screen(p: Vector3) -> Vector2:
 	var c := size * 0.5
 	if big:
-		var bounds := Rect2(-920, -1480, 2280, 2240)
+		var bounds := Rect2(-920, -1480, 2280, 2240) if CityMap.real.is_empty() else map.area_rect()
 		var sc: float = min(size.x / bounds.size.x, size.y / bounds.size.y) * 0.96
 		var off := c - (bounds.position + bounds.size * 0.5) * sc
 		return Vector2(p.x, p.z) * sc + off
@@ -48,14 +48,16 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#141012"))
 	var known := Game.known_alleys_dict()
 	var water_col := Color("#4b3c30") if not big else Color("#5a4636")
+	if not CityMap.real.is_empty():
+		_draw_real_water(water_col, c, r)
 	# sông (vẽ đường gấp khúc dày)
 	var rv := PackedVector2Array()
-	for p in CityMap.RIVER:
+	for p in (CityMap.RIVER if CityMap.real.is_empty() else []):
 		rv.append(_to_screen(Vector3(p.x, 0, p.y)))
 	var px_per_m: float = (size.x * 0.5 / radius_m) if not big else (_to_screen(Vector3(100, 0, 0)).x - _to_screen(Vector3.ZERO).x) / 100.0
 	var rw: float = CityMap.RIVER_W * px_per_m
 	_polyline_clip(rv, water_col, rw, c, r)
-	for l in CityMap.LAKES:
+	for l in (CityMap.LAKES if CityMap.real.is_empty() else []):
 		var lc := _to_screen(Vector3(l.c.x, 0, l.c.y))
 		var lr: float = (_to_screen(Vector3(l.c.x + l.r.x, 0, l.c.y)) - lc).length()
 		if big or lc.distance_to(c) < r + lr:
@@ -110,13 +112,15 @@ func _draw() -> void:
 		var f := UIKit.font_bold
 		for id in CityMap.LANDMARKS:
 			var lm: Dictionary = CityMap.LANDMARKS[id]
-			if lm.kind in ["plain"]:
+			if lm.kind in ["plain"] or not map.landmark_here(id):
 				continue
 			var p := _to_screen(map.curb_of(id).road)
 			draw_circle(p, 4.0, UIKit.GOLD)
 			draw_string_outline(f, p + Vector2(7, 5), lm.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color.BLACK)
 			draw_string(f, p + Vector2(7, 5), lm.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UIKit.INK)
-		for d in CityMap.DISTRICTS:
+		if not CityMap.real.is_empty():
+			draw_string(UIKit.font_regular, Vector2(12, size.y - 12), "Dữ liệu bản đồ © OpenStreetMap contributors" + ("" if PhotoFront.data.is_empty() else " · Ảnh phố: " + String(PhotoFront.data.source)), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.7))
+		for d in (CityMap.DISTRICTS if CityMap.real.is_empty() else []):
 			var p2 := _to_screen(Vector3(d.rect.get_center().x, 0, d.rect.get_center().y))
 			draw_string(UIKit.font_regular, p2, d.name.to_upper(), HORIZONTAL_ALIGNMENT_CENTER, -1, 13, Color(1, 1, 1, 0.25))
 	# xe người chơi
@@ -126,6 +130,18 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([pp + fs * 13, pp - fs * 9 + ps * 8, pp - fs * 4, pp - fs * 9 - ps * 8]), UIKit.GOLD)
 	if not big:
 		draw_arc(c, r - 1, 0, TAU, 64, Color(1, 1, 1, 0.5), 2.0, true)
+
+func _draw_real_water(river_col: Color, c: Vector2, r: float) -> void:
+	var frame := _disc(c, r - 1.0) if not big else PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0), size, Vector2(0, size.y)])
+	for w in CityMap.water:
+		if not big and not w.box.grow(radius_m).has_point(Vector2(bike.position.x, bike.position.z)):
+			continue
+		var pts := PackedVector2Array()
+		for p in w.ring:
+			pts.append(_to_screen(Vector3(p.x, 0, p.y)))
+		for poly in Geometry2D.intersect_polygons(pts, frame):
+			if poly.size() > 2 and not Geometry2D.triangulate_polygon(poly).is_empty():
+				draw_colored_polygon(poly, river_col if w.river else Color("#3c5a50"))
 
 func _disc(o: Vector2, rad: float) -> PackedVector2Array:
 	var out := PackedVector2Array()

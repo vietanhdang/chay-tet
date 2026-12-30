@@ -81,7 +81,7 @@ func run() -> void:
 	right = dir.cross(Vector3.UP)
 	m.traffic.process_mode = Node.PROCESS_MODE_DISABLED
 	m.police.posts.clear()
-	var half: float = CityMap.WIDTH[CityMap.Kind.MAIN] * 0.5
+	var half: float = CityMap.road_w(m.map.edges[edge]) * 0.5
 
 	# 1. dừng nhường người sang đường
 	reset(2.0, 0.0); no_spawn()
@@ -230,10 +230,11 @@ func run() -> void:
 	await _hold(8.0, 4.0)
 	check("đi đúng làn không bị nhắc", m.streets._warn_cd <= 0.0 and not m.screens.is_open())
 	# 11. vỉa hè
-	reset(half + 1.4, 7.0, 50.0); no_spawn()
+	reset(half + minf(1.4, CityMap.walk_w(m.map.edges[edge]) - 0.5), 7.0, 50.0); no_spawn()
 	m.police._cool = 0.0
 	await _hold(7.0, 2.5)
-	check("leo vỉa hè gặp chốt thì bị dừng", m.screens.is_open())
+	var on: Dictionary = m.map.nearest_edge(b.position, false)
+	check("leo vỉa hè gặp chốt thì bị dừng", m.screens.is_open(), "%s, lòng %.1f, vỉa hè %.1f, xe cách tim %.1f, tốc độ %.1f, trên hè %.1f s, thấy chốt %s" % [m.map.edges[on.edge].name, half * 2.0, CityMap.walk_w(m.map.edges[edge]), on.dist, b.speed, m.streets._walk_t, m.police.near_post()])
 	await answer(1)
 	# 12. quá tốc độ
 	reset(3.0, 15.0, 50.0); no_spawn()

@@ -44,6 +44,12 @@ Có ba chế độ, tự chọn khi chạy:
 - `scripts/story`: kịch bản (`content.gd`), tạo cuốc xe (`story.gd`), điều khiển một cuốc (`ride_director.gd`), bộ lọc nội dung.
 - `scripts/ui`: HUD, bản đồ nhỏ, gương chiếu hậu, các màn hình.
 - `data/cards.json`: thẻ nhân vật cho AI. `web/`: vỏ trang web và bộ dựng lời nhắc dùng chung.
+- `assets/map/hanoi.json`: nền bản đồ Hà Nội thật lấy từ OpenStreetMap (đường, sông hồ, ranh giới phường xã, vị trí các mốc có thật), do `tools/osm_export.py` tạo. Đây là dữ liệu nguồn, không đóng gói vào game.
+- `tools/osm_export.py`: `python -I tools/osm_export.py fetch` tải dữ liệu về `build/osm/raw`, `convert` đổi sang tệp của game, thêm `--preview build/osm/xem.png` để vẽ bản đồ xem trước.
+- `assets/map/ho_guom.json`: khu Hồ Gươm đúng tỷ lệ 1:1 (1,4 × 2 km, từ chợ Đồng Xuân tới Nhà hát Lớn): phố và bề ngang phố, hình nền từng căn nhà, cây, bãi cỏ, lối đi. Tạo lại: `python -I tools/map_real.py fetch` rồi `python -I tools/map_real.py build --preview build/osm/ho_guom.png`. Số tầng, màu tường, biển hiệu phần lớn là đoán vì OpenStreetMap không có; chừng 1.570 căn mặt phố được xếp thêm ở chỗ chưa ai vẽ.
+- Khu này dựng bằng `scripts/world/real_houses.gd` (nhà, cây, vườn), `real_marks.gd` (công trình nổi tiếng) và `shaders/ho.gdshader` (mặt hồ). `tools/map_area.py` là bản thu nhỏ 1:3 trước đó, chỉ còn để thử.
+- Game mặc định chơi trên bản đồ thật này; bản đồ thu gọn cũ: `godot -- --old-map` (bản Rust vẫn dùng bản đồ cũ). Bản lưu từ bản đồ cũ mở được, xe về phòng trọ. Soát và cho xe tự chạy: `godot --headless --fixed-fps 60 -- --map-test`. Chụp ảnh: `godot -- --map-show=<thư mục>`. Đo độ mượt lúc xe chạy: `godot -- --ride-bench --gfx=2`. Đo độ nhạy tay lái và hình xe có đi đều không: `godot -- --ride-feel`.
+- Sáu phố Hàng Đào, Hàng Ngang, Hàng Đường, Hàng Gai, Hàng Bạc, Hàng Mã dán ảnh chụp thật (ảnh 360 trên Mapillary) lên đúng từng căn nhà; các phố khác là nhà dựng 3D. `scripts/world/photo_front.gd` dán ảnh, ở xa dùng một ảnh gộp nhỏ, tới gần mới nạp ảnh nét. Ghép lại ảnh: đặt mã truy cập vào `build/osm/mapillary_token.txt`, chạy `python -I tools/pho_anh.py tai` rồi `cat` (`--xem <thư mục>` để soát từng dải), sau đó `godot --headless --import`. Muốn thêm phố thì thêm tên vào `STREETS`. Chạy lại `map_real.py` thì phải chạy lại `cat`. `pho_anh.py thu` tự kiểm tra phép cắt, không cần mạng. Không có thư mục ảnh thì cả sáu phố về nhà dựng 3D, riêng Hàng Đào có đoạn dựng tay theo ảnh (`facades.gd`). Vào thẳng Hàng Đào: `godot -- --hang-dao`.
 - `server/`: máy chủ trung gian AI (Node).
 
 ## Tài sản

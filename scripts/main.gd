@@ -225,6 +225,16 @@ func _ready() -> void:
 			add_child(vs)
 			vs.run()
 			return
+		if a.begins_with("--map-show="):
+			Game.testing = true
+			Game.new_game()
+			_start_playing()
+			var ms: Node = load("res://tools/map_show.gd").new()
+			ms.m = self
+			ms.out = a.split("=")[1]
+			add_child(ms)
+			ms.run()
+			return
 		if a == "--bench":
 			Game.new_game()
 			_start_playing()
@@ -285,6 +295,42 @@ func _ready() -> void:
 		kt.m = self
 		add_child(kt)
 		kt.run()
+		return
+	if "--map-test" in OS.get_cmdline_user_args():
+		Game.testing = true
+		Game.new_game()
+		_start_playing()
+		var mt: Node = load("res://tools/map_test.gd").new()
+		mt.m = self
+		add_child(mt)
+		mt.run()
+		return
+	if "--hang-dao" in OS.get_cmdline_user_args() and not CityMap.real.is_empty():
+		# vào thẳng dãy Hàng Đào dựng theo ảnh, chạy tự do nên không đụng lượt chơi đang lưu
+		await _on_free()
+		var ax := Facades.axis()
+		var p := Facades.at(ax, 1.0, 14.0, 1.6)
+		bike.place(Vector3(p.x, 0, p.y), Vector3(ax.u.x, 0, ax.u.y))
+		city.build_all_near(bike.position)
+		cam.snap()
+		return
+	if "--ride-feel" in OS.get_cmdline_user_args():
+		Game.testing = true
+		Game.new_game()
+		_start_playing()
+		var rf: Node = load("res://tools/ride_feel.gd").new()
+		rf.m = self
+		add_child(rf)
+		rf.run()
+		return
+	if "--ride-bench" in OS.get_cmdline_user_args():
+		Game.testing = true
+		Game.new_game()
+		_start_playing()
+		var rb: Node = load("res://tools/ride_bench.gd").new()
+		rb.m = self
+		add_child(rb)
+		rb.run()
 		return
 	if "--talk-test" in OS.get_cmdline_user_args():
 		Game.new_game()
@@ -359,7 +405,7 @@ func _warm_up() -> void:
 		return
 	var spots: Array = [map.curb_of("hoguom").road]
 	if Game.has_save():
-		var at = Game.saved_at()
+		var at = Game.saved_at(CityMap.tag())
 		if at is Array and at.size() == 3:
 			spots.push_front(Vector3(at[0], 0, at[1]))
 	for p in spots:
@@ -423,6 +469,7 @@ func _accept(o: Dictionary) -> void:
 
 func _note_place() -> void:
 	Game.s.at = [bike.position.x, bike.position.z, bike.yaw]
+	Game.s.map = CityMap.tag()
 
 func _safe_to_save() -> bool:
 	return playing and director.state == "idle" and not get_tree().paused and not screens.is_open() and streets._pending.is_empty() and Game.s.get("scene", "") == ""
@@ -596,7 +643,8 @@ func _on_continue() -> void:
 		if keep != null:
 			Game.s.resume = keep
 	_place_at("phongtro")
-	var at = Game.s.get("at")
+	var same_map: bool = Game.s.get("map", "cu") == CityMap.tag()      # bản lưu cũ nằm trên bản đồ thu gọn
+	var at = Game.s.get("at") if same_map else null
 	if at is Array and at.size() == 3:
 		bike.place(Vector3(at[0], 0, at[1]), Vector3(sin(at[2]), 0, cos(at[2])))
 	await _load("Chơi tiếp: %s, %s" % [Game.day_label(), Game.phase_name().to_lower()])
@@ -611,7 +659,8 @@ func _on_continue() -> void:
 	if Game.s.has("resume"):
 		var o = str_to_var(Game.s.resume)
 		Game.s.erase("resume")
-		if o is Dictionary and o.has("pickup_pos"):
+		# cuốc dở dang ở bản đồ cũ thì thôi: khách cốt truyện chưa đi xong sẽ hiện lại trên bảng cuốc
+		if same_map and o is Dictionary and o.has("pickup_pos"):
 			_accept(o)
 			hud.toast("Chơi tiếp: %s vẫn đang đợi bạn" % o.name)
 	elif sc == "morning":

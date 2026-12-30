@@ -12,7 +12,12 @@ Chỉ tải từ trang gốc của tác giả. Gói nào không ghi rõ giấy p
 | assets/textures/nha_vua.jpg, nha_vua_n.jpg | https://polyhaven.com/a/painted_plaster_wall | Poly Haven | CC0 |
 | assets/textures/nha_go.jpg, nha_go_n.jpg | https://polyhaven.com/a/wood_table_001 | Poly Haven | CC0 |
 | assets/textures/may.png | tự sinh bằng code (mây) | dự án | - |
+| assets/map/hanoi.json, ho_guom.json | https://www.openstreetmap.org (tải bằng `tools/osm_export.py`, `tools/map_real.py`) | © OpenStreetMap contributors | ODbL 1.0 |
 | assets/fonts/BeVietnamPro-*.ttf | https://github.com/google/fonts/tree/main/ofl/bevietnampro | Be Vietnam Pro Project Authors | SIL OFL 1.1 (assets/fonts/OFL.txt) |
+
+`assets/map/hanoi.json` ghi nền bản đồ Hà Nội thật: đường, sông hồ, ranh giới phường xã, vị trí các mốc có thật. Tệp này là dữ liệu phái sinh của OpenStreetMap nên cũng phải chia sẻ theo ODbL 1.0. Khi đưa vào game, phần credit phải ghi "© OpenStreetMap contributors".
+
+Mặt tiền phố Hàng Đào trong `scripts/world/facades.gd` dựng lại theo ảnh 360 của bemaps trên Mapillary (https://www.mapillary.com, 9/2023, CC BY-SA 4.0); không chép ảnh vào game, tên cửa hàng đều đặt lại. Các ảnh trong `assets/map/anh_pho/` (do `tools/pho_anh.py` ghép, mã từng ảnh gốc nằm trong `assets/map/anh_pho.json`) là bản phái sinh của ảnh 360 do bemaps2_hn, bemaps_hn_kien và phoenix_mapping_front chụp năm 2023, đăng trên Mapillary (https://www.mapillary.com), CC BY-SA 4.0: đã cắt phẳng, ghép nối, cân màu và bỏ phần trời. Các tệp này giữ nguyên giấy phép CC BY-SA 4.0. Bản đồ trong game có dòng ghi nguồn; muốn phát hành thì phải thêm logo Mapillary kèm liên kết.
 
 Mọi mô hình 3D khác (nhà ống, dây điện, biển hiệu, xe máy, người, đồ Tết) được dựng bằng code trong `scripts/world/`, do dự án tự làm.
 

@@ -135,12 +135,12 @@ func _edge(job: Dictionary, e: int, side: int, part: int) -> void:
 	var b: Vector3 = map.nodes[ed.b]
 	var dir := (b - a).normalized()
 	var out := dir.cross(Vector3.UP) * side
-	var w: float = CityMap.WIDTH[ed.kind] * 0.5
-	var sw: float = CityMap.SIDEWALK[ed.kind]
+	var w: float = CityMap.road_w(ed) * 0.5
+	var sw: float = CityMap.walk_w(ed)
 	var front := map.half_corridor(e)
 	var dist := map.district_at(Vector2(a.x, a.z).lerp(Vector2(b.x, b.z), 0.5))
-	var start := city.node_radius(ed.a) + 3.0
-	var stop := a.distance_to(b) - city.node_radius(ed.b) - 3.0
+	var start := city.arm_trim(e, ed.a) + 3.0
+	var stop := a.distance_to(b) - city.arm_trim(e, ed.b) - 3.0
 	var alley: bool = ed.kind == CityMap.Kind.ALLEY
 	var up := Vector3.UP * (0.03 if alley else 0.16)
 	var d: float = DENSITY[stage]

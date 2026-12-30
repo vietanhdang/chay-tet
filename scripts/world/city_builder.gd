@@ -14,7 +14,7 @@ var mat_shade: ShaderMaterial
 var mat_leaf: ShaderMaterial
 var shade: ShadeMap      # bóng nhà tính sẵn cho cả khu
 var mat_water: StandardMaterial3D
-var mat_lake: StandardMaterial3D
+var mat_lake: Material
 
 var chunks := {}            # Vector2i -> Node3D
 var queue: Array[Vector2i] = []
@@ -29,6 +29,8 @@ var lights_nodes: Array[int] = []      # nút có đèn giao thông
 var stats := {"chunks_built": 0, "last_build_ms": 0.0}
 var _focus := Vector3.ZERO
 var tet: TetDecor
+var photos: PhotoFront      # lớp ảnh chụp thật của vài phố, không có tệp ảnh thì null
+var real: RealHouses      # nhà dựng theo hình nền thật; null thì xếp nhà ống tự do như bản đồ cũ
 signal chunk_built(key: Vector2i)
 
 const PALETTE := {
@@ -47,6 +49,11 @@ func setup(m: CityMap) -> void:
 	map = m
 	shade = ShadeMap.new()
 	add_child(shade)
+	if CityMap.real.has("houses"):
+		real = RealHouses.new()
+		if not PhotoFront.data.is_empty():
+			photos = PhotoFront.new()
+			add_child(photos)
 	_make_materials()
 	_reserve_landmarks()
 	_index_frontages()
@@ -82,10 +89,14 @@ func _make_materials() -> void:
 	mat_water.albedo_color = Color("#8a6a4a")
 	mat_water.roughness = 0.18
 	mat_water.metallic_specular = 0.7
-	mat_lake = StandardMaterial3D.new()
-	mat_lake.albedo_color = Color("#4f6f63")
-	mat_lake.roughness = 0.12
-	mat_lake.metallic_specular = 0.7
+	if real != null:
+		mat_lake = ShaderMaterial.new()
+		mat_lake.shader = load("res://shaders/ho.gdshader")
+	else:
+		mat_lake = StandardMaterial3D.new()
+		mat_lake.albedo_color = Color("#4f6f63")
+		mat_lake.roughness = 0.12
+		mat_lake.metallic_specular = 0.7
 
 func set_sign_texture(t: Texture2D) -> void:
 	mat_sign.set_shader_parameter("atlas", t)
@@ -96,6 +107,8 @@ func set_night(f: float, wet: float) -> void:
 	mat_road.set_shader_parameter("night", f)
 	mat_road.set_shader_parameter("wet", wet)
 	mat_sign.set_shader_parameter("night", f)
+	if photos:
+		photos.set_night(f)
 	mat_leaf.set_shader_parameter("night", f)
 
 # ------------------------------------------------------------------ chuẩn bị
@@ -106,6 +119,8 @@ var lots := {}       # id -> {center, out, scale}: chỗ đặt công trình, kh
 
 func _reserve_landmarks() -> void:
 	for id in CityMap.LANDMARKS:
+		if not map.landmark_here(id):
+			continue
 		var lm: Dictionary = CityMap.LANDMARKS[id]
 		var c := map.landmark_pos(id)
 		if LM_SIZE.has(lm.kind):
@@ -147,8 +162,8 @@ func _find_lot(id: String, size: Vector2) -> Dictionary:
 					if cost < best_cost and _lot_clear(center, out, size * sc):
 						best_cost = cost
 						best = {"center": center, "out": out, "scale": sc}
-						map.landmark_curb[id] = {"pos": road + out * (CityMap.WIDTH[ed.kind] * 0.5 + 1.0),
-							"road": road + out * (CityMap.WIDTH[ed.kind] * 0.5 - 1.6), "edge": e, "side": side}
+						map.landmark_curb[id] = {"pos": road + out * (CityMap.road_w(ed) * 0.5 + 1.0),
+							"road": road + out * (CityMap.road_w(ed) * 0.5 - 1.6), "edge": e, "side": side}
 	if best.is_empty():
 		push_warning("không có chỗ cho " + id)
 		best = {"center": p, "out": Vector3.BACK, "scale": 0.4}
@@ -215,7 +230,7 @@ func _make_potholes() -> void:
 		var a: Vector3 = map.nodes[ed.a]
 		var dir := map.edge_dir(e)
 		var right := dir.cross(Vector3.UP)
-		var w: float = CityMap.WIDTH[ed.kind]
+		var w: float = CityMap.road_w(ed)
 		if g > 0:
 			var s := rng.randf_range(18.0, 90.0 if g == 1 else 40.0)
 			while s < ed.len - 16.0:
@@ -266,6 +281,9 @@ func _road_wear(kit: MeshKit) -> void:
 
 # ------------------------------------------------------------------ nền, sông, hồ
 func _build_ground_and_water() -> void:
+	if not CityMap.real.is_empty():
+		_build_real_ground()
+		return
 	var kit := MeshKit.new()
 	var cell := 20.0
 	var x0 := -1000.0
@@ -328,10 +346,140 @@ func _build_ground_and_water() -> void:
 		add_child(lk)
 	_build_lake_decor()
 
+func _build_real_ground() -> void:
+	## Nền và mặt nước theo đúng đường bờ thật: ô nền nào chạm nước thì cắt theo bờ.
+	var kit := MeshKit.new()
+	var cell := 20.0
+	var area := map.area_rect().grow(340.0)      # nền trải xa hơn tầm nhìn để không lộ mép
+	for j in int(area.size.y / cell):
+		for i in int(area.size.x / cell):
+			var r := Rect2(area.position + Vector2(i, j) * cell, Vector2(cell, cell))
+			var q := r.end
+			var col := _ground_color(r.get_center())
+			var parts: Array = [PackedVector2Array([r.position, Vector2(q.x, r.position.y), q, Vector2(r.position.x, q.y)])]
+			var cut := false
+			for w in CityMap.water:
+				if not w.box.intersects(r):
+					continue
+				cut = true
+				var next: Array = []
+				for part in parts:
+					next.append_array(Geometry2D.clip_polygons(part, w.ring))
+				parts = next
+			if not cut:
+				kit.quad(Vector3(r.position.x, 0, q.y), Vector3(q.x, 0, q.y), Vector3(q.x, 0, r.position.y), Vector3(r.position.x, 0, r.position.y), col)
+				continue
+			for part in parts:
+				_flat(kit, part, 0.0, col)
+	# kè đá thẳng xuống nước, có gờ trên mép
+	var stone := Color("#8d8a80")
+	for w in CityMap.water:
+		for i in w.ring.size():
+			var a := Vector3(w.ring[i - 1].x, 0, w.ring[i - 1].y)
+			var b := Vector3(w.ring[i].x, 0, w.ring[i].y)
+			if not area.has_point(w.ring[i]) and not area.has_point(w.ring[i - 1]) or a.distance_to(b) < 0.05:
+				continue
+			var inward := (b - a).normalized().cross(Vector3.UP)
+			var mid := Vector2(a.x + b.x, a.z + b.z) * 0.5
+			var across := Vector2(inward.x, inward.z) * 0.2
+			if CityMap.is_water(mid + across) and CityMap.is_water(mid - across):
+				continue      # mép chẻ đôi giữa hồ, hai bên đều là nước
+			var probe := (a + b) * 0.5 + inward * 0.2
+			if not Geometry2D.is_point_in_polygon(Vector2(probe.x, probe.z), w.ring):
+				inward = -inward
+			var drop := Vector3.DOWN * 1.4
+			kit.quad_to(a + drop, b + drop, b, a, inward, stone)
+			if not w.river:
+				kit.box(Transform3D(Basis(Vector3.UP, atan2(b.x - a.x, b.z - a.z)), (a + b) * 0.5 + Vector3.UP * 0.12), Vector3(0.5, 0.24, a.distance_to(b) + 0.3), Color("#b8b3a6"))
+	if real != null:
+		RealHouses.park(kit, self)
+	_still(kit, "Ground", mat_city)
+	for river in [true, false]:
+		var wk := MeshKit.new()
+		for w in CityMap.water:
+			if w.river == river:
+				_flat(wk, w.ring, -0.9, Color.WHITE)
+		if not wk.is_empty():
+			_still(wk, "River" if river else "Lakes", mat_water if river else mat_lake)
+	if real != null:
+		RealMarks.build(self)
+	else:
+		_build_real_lake_decor()
+
+func _still(kit: MeshKit, title: String, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = title
+	mi.mesh = kit.to_mesh()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+func _flat(kit: MeshKit, ring: PackedVector2Array, y: float, col: Color) -> void:
+	## Trải phẳng một đa giác, mặt trước hướng lên trời.
+	var ids := Geometry2D.triangulate_polygon(ring)
+	for k in range(0, ids.size(), 3):
+		var p: Array[Vector3] = []
+		for m in 3:
+			p.append(Vector3(ring[ids[k + m]].x, y, ring[ids[k + m]].y))
+		if (p[1] - p[0]).cross(p[2] - p[0]).y > 0.0:
+			kit.tri(p[0], p[1], p[2], col)
+		else:
+			kit.tri(p[0], p[2], p[1], col)
+
+func _build_real_lake_decor() -> void:
+	# Hồ Gươm: Tháp Rùa và đền Ngọc Sơn đúng chỗ ngoài đời, cầu Thê Húc bắc sang bờ đông
+	var kit := MeshKit.new()
+	var tr: Array = CityMap.real.decor.thaprua
+	var isl := Vector3(tr[0], -1.0, tr[1])
+	kit.cylinder(isl, 7.0, 1.2, Color("#6f8f4f"), 14)
+	var y := 0.2
+	for f in [Vector3(5.0, 3.0, 3.8), Vector3(4.0, 2.4, 3.0), Vector3(2.6, 2.0, 2.2)]:
+		kit.boxp(isl + Vector3(0, y + 1.0 + f.y * 0.5, 0), f, Color("#cfc8b4"))
+		for s in [-1.0, 1.0]:      # ô cửa vòm tối trên hai mặt dài
+			for k in [-1.0, 0.0, 1.0]:
+				kit.boxp(isl + Vector3(k * f.x * 0.3, y + 1.0 + f.y * 0.42, s * f.z * 0.5), Vector3(f.x * 0.17, f.y * 0.55, 0.06), Color("#4b463c"))
+		y += f.y
+		kit.boxp(isl + Vector3(0, y + 1.06, 0), Vector3(f.x + 0.5, 0.18, f.z + 0.5), Color("#a59d88"))
+	kit.prism_roof(Transform3D(Basis(), isl + Vector3(0, y + 1.1, 0)), Vector3(2.6, 1.2, 2.4), Color("#8d8573"))
+	kit.leaf = MeshKit.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 36
+	kit.tree(isl + Vector3(5, 1.1, 1.5), 4.0, 4.0, rng)
+	var ns: Array = CityMap.real.decor.ngocson
+	var den := Vector3(ns[0], -1.0, ns[1])
+	kit.cylinder(den, 10.0, 1.2, Color("#7b8f5a"), 18)
+	kit.boxp(den + Vector3(0, 3.0, 0), Vector3(9.0, 3.6, 6.0), Color("#c9a873"))
+	kit.prism_roof(Transform3D(Basis(), den + Vector3(0, 4.8, 0)), Vector3(10.6, 2.6, 7.6), Color("#8a4a35"))
+	for p in [Vector3(-7, 1.1, 4.5), Vector3(5.5, 1.1, -6.5), Vector3(-5, 1.1, -7)]:
+		kit.tree(den + p, 5.5, 6.0, rng)
+	var shore := Vector2(ns[0], ns[1])
+	while CityMap.is_water(shore) and shore.x < ns[0] + 120.0:
+		shore.x += 1.0
+	var from := Vector3(ns[0] + 8.5, 0.1, ns[1])
+	var span := shore.x + 1.0 - from.x
+	if span > 4.0:      # cầu gỗ đỏ cong
+		var n := int(span / 1.6)
+		for k in n:
+			var t := (k + 0.5) / n
+			var c := from + Vector3(t * span, 1.5 * sin(t * PI), 0)
+			var tilt := Basis(Vector3.BACK, atan(1.5 * PI / span * cos(t * PI)))
+			kit.box(Transform3D(tilt, c), Vector3(span / n + 0.1, 0.22, 2.4), Color("#c2272d"))
+			for s in [-1.0, 1.0]:
+				kit.box(Transform3D(tilt, c + Vector3(0, 0.95, s * 1.15)), Vector3(span / n + 0.1, 0.12, 0.12), Color("#d8322f"))
+				kit.boxp(c + Vector3(0, 0.5, s * 1.15), Vector3(0.12, 0.9, 0.12), Color("#b5222a"))
+				if k % 3 == 1:
+					kit.boxp(c + Vector3(0, -1.0, s * 1.0), Vector3(0.2, 2.0, 0.2), Color("#8f1d22"))
+	var mi := MeshInstance3D.new()
+	mi.name = "HoGuom"
+	mi.mesh = kit.to_mesh()
+	mi.material_override = mat_city
+	add_child(mi)
+	_still(kit.leaf, "HoGuomCay", mat_leaf)
+
 func _ground_color(p: Vector2) -> Color:
 	var d := map.district_at(p)
 	var dr := CityMap.dist_to_river(p)
-	if dr < CityMap.RIVER_W * 0.5 + 40.0:
+	if dr < (CityMap.RIVER_W * 0.5 if CityMap.real.is_empty() else 0.0) + 40.0:
 		return Color("#9e9a78") # bãi bờ sông
 	match d:
 		"tayho":
@@ -364,7 +512,53 @@ func _build_lake_decor() -> void:
 	add_child(mi)
 
 # ------------------------------------------------------------------ mặt đường
+func arm_trim(e: int, n: int) -> float:
+	## Từ tâm nút n phải lùi bao xa thì mặt đường e mới hết chồng lên các nhánh khác.
+	var r := node_radius(n)
+	if CityMap.real.is_empty() or map.is_bend(n):
+		return r
+	if _trims.has(Vector2i(e, n)):
+		return _trims[Vector2i(e, n)]
+	var d := (map.nodes[map.other(e, n)] - map.nodes[n]).normalized()
+	for f in map.adj[n]:
+		if f == e:
+			continue
+		var o := (map.nodes[map.other(f, n)] - map.nodes[n]).normalized()
+		var ang := d.angle_to(o)
+		if ang < 2.6:      # hai nhánh gần thẳng hàng thì mép đường không cắt nhau
+			r = maxf(r, (map.half_corridor(f) + map.half_corridor(e) * cos(ang)) / maxf(0.2, sin(ang)))
+	r = minf(r, minf(32.0, map.edges[e].len * 0.45))
+	_trims[Vector2i(e, n)] = r
+	return r
+
+var _trims := {}
+
+func _bend_side(e: int, n: int, side: float) -> float:
+	## Ở khúc cua, dãy nhà phía trong phải bắt đầu muộn hơn, phía ngoài kéo dài ra cho kín góc.
+	if not map.is_bend(n):
+		return arm_trim(e, n)
+	var f: int = map.adj[n][0] if map.adj[n][1] == e else map.adj[n][1]
+	var d := (map.nodes[map.other(e, n)] - map.nodes[n]).normalized()
+	var o := (map.nodes[map.other(f, n)] - map.nodes[n]).normalized()
+	var turn := PI - d.angle_to(o)
+	var out := map.edge_dir(e).cross(Vector3.UP) * side
+	var inset := map.half_corridor(e) * tan(minf(turn, 2.2) * 0.5)
+	return minf(inset + 1.0, map.edges[e].len * 0.45) if out.dot(o) > 0.0 else -minf(inset, 9.0)
+
+func _road_side(e: int, n: int) -> Vector3:
+	## Hướng ngang của mặt đường ở đầu n: khúc cua thì lấy đường phân giác để hai đoạn khít nhau.
+	var dir := map.edge_dir(e)
+	if not map.is_bend(n):
+		return dir.cross(Vector3.UP)
+	var f: int = map.adj[n][0] if map.adj[n][1] == e else map.adj[n][1]
+	var o := (map.nodes[map.other(f, n)] - map.nodes[n]).normalized()
+	var on := -o if map.edges[e].a == n else o      # hướng đi tiếp theo chiều a -> b
+	var mid := (dir + on).normalized()
+	return mid.cross(Vector3.UP) / maxf(0.45, mid.dot(dir)) if mid != Vector3.ZERO else dir.cross(Vector3.UP)
+
 func node_radius(n: int) -> float:
+	if map.is_bend(n):
+		return 0.0
 	var r := 0.0
 	for e in map.adj[n]:
 		r = max(r, map.half_corridor(e))
@@ -381,10 +575,12 @@ func _build_roads() -> void:
 		var b: Vector3 = map.nodes[ed.b]
 		var dir := (b - a).normalized()
 		var right := dir.cross(Vector3.UP)
-		var w: float = CityMap.WIDTH[ed.kind] * 0.5
-		var sw: float = CityMap.SIDEWALK[ed.kind]
-		var ra := node_radius(ed.a) if map.degree(ed.a) > 1 else 0.0
-		var rb := node_radius(ed.b) if map.degree(ed.b) > 1 else 0.0
+		var w: float = CityMap.road_w(ed) * 0.5
+		var sw: float = CityMap.walk_w(ed)
+		var ra := arm_trim(e, ed.a) if map.degree(ed.a) > 1 else 0.0
+		var rb := arm_trim(e, ed.b) if map.degree(ed.b) > 1 else 0.0
+		var sa := _road_side(e, ed.a)
+		var sb := _road_side(e, ed.b)
 		var len: float = a.distance_to(b)
 		var pa = a + dir * min(ra, len * 0.45)
 		var pb = b - dir * min(rb, len * 0.45)
@@ -393,13 +589,13 @@ func _build_roads() -> void:
 		var y := Vector3.UP * 0.03
 		var v0 := a.distance_to(pa)
 		var v1 := a.distance_to(pb)
-		_road_quad(kit, pa - right * w + y, pb - right * w + y, pb + right * w + y, pa + right * w + y, col, v0, v1)
+		_road_quad(kit, pa - sa * w + y, pb - sb * w + y, pb + sb * w + y, pa + sa * w + y, col, v0, v1)
 		if ed.kind != CityMap.Kind.ALLEY and ed.kind != CityMap.Kind.BRIDGE:
 			for s in [-1.0, 1.0]:
-				var i0: Vector3 = pa + right * s * w
-				var i1: Vector3 = pb + right * s * w
-				var o0: Vector3 = pa + right * s * (w + sw)
-				var o1: Vector3 = pb + right * s * (w + sw)
+				var i0: Vector3 = pa + sa * s * w
+				var i1: Vector3 = pb + sb * s * w
+				var o0: Vector3 = pa + sa * s * (w + sw)
+				var o1: Vector3 = pb + sb * s * (w + sw)
 				var h := Vector3.UP * 0.16
 				walk.tag = 0.7
 				walk.quad_to(i0 + h, i1 + h, o1 + h, o0 + h, Vector3.UP, tile)
@@ -407,7 +603,10 @@ func _build_roads() -> void:
 				walk.quad_to(i0, i1, i1 + h, i0 + h, -right * s, curb)
 	# nút giao: một mảng vuông nhựa đường
 	for n in map.nodes.size():
-		if map.node_land[n] == 0 or map.degree(n) < 2:
+		if map.node_land[n] == 0 or map.degree(n) < 2 or map.is_bend(n):
+			continue
+		if not CityMap.real.is_empty():
+			_junction(kit, n)
 			continue
 		var r := node_radius(n)
 		var c: Vector3 = map.nodes[n] + Vector3.UP * 0.031
@@ -426,6 +625,18 @@ func _build_roads() -> void:
 	wm.material_override = mat_city
 	wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(wm)
+
+func _junction(kit: MeshKit, n: int) -> void:
+	## Ngã rẽ góc bất kỳ: mảng nhựa nối đầu các nhánh với nhau.
+	var c: Vector3 = map.nodes[n] + Vector3.UP * 0.031
+	var rim: Array[Vector3] = []
+	for e in map.adj[n]:
+		var d := (map.nodes[map.other(e, n)] - map.nodes[n]).normalized()
+		for s in [-1.0, 1.0]:
+			rim.append(c + d * arm_trim(e, n) + d.cross(Vector3.UP) * s * map.half_corridor(e))
+	rim.sort_custom(func(p, q): return atan2(p.z - c.z, p.x - c.x) < atan2(q.z - c.z, q.x - c.x))
+	for i in rim.size():
+		_road_quad(kit, c, rim[i - 1], rim[i], c, Color(1.0, 0, 0), 0, 0, true)
 
 func _road_quad(kit: MeshKit, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color, v0: float, v1: float, plain: bool = false) -> void:
 	# a: đầu-trái, b: cuối-trái, c: cuối-phải, d: đầu-phải (nhìn từ trên xuống)
@@ -454,11 +665,11 @@ func _build_bridges() -> void:
 		var dir := (b - a).normalized()
 		var right := dir.cross(Vector3.UP)
 		var len := a.distance_to(b)
-		var w: float = CityMap.WIDTH[ed.kind] * 0.5 + CityMap.SIDEWALK[ed.kind]
+		var w: float = CityMap.road_w(ed) * 0.5 + CityMap.walk_w(ed)
 		var yaw := atan2(dir.x, dir.z)
 		var mid := (a + b) * 0.5
 		# mặt cầu và lan can
-		kit.box(Transform3D(Basis(Vector3.UP, yaw), mid + Vector3.DOWN * 0.5), Vector3(w * 2.0, 0.9, len), Color("#77736a"))
+		kit.box(Transform3D(Basis(Vector3.UP, yaw), mid + Vector3.DOWN * (0.5 if CityMap.real.is_empty() else 0.43)), Vector3(w * 2.0, 0.9, len), Color("#77736a"))
 		for s in [-1.0, 1.0]:
 			kit.box(Transform3D(Basis(Vector3.UP, yaw), mid + right * s * w + Vector3.UP * 0.5), Vector3(0.25, 1.0, len), Color("#9a958a"))
 		var steps := int(len / 30.0)
@@ -505,6 +716,8 @@ func _build_bridges() -> void:
 # ------------------------------------------------------------------ nạp dần theo ô
 func update_stream(focus: Vector3) -> void:
 	_focus = focus
+	if photos:
+		photos.focus = focus
 	var kc := _chunk_key(focus)
 	var r := int(ceil(load_r / CHUNK))
 	for dz in range(-r, r + 1):
@@ -580,6 +793,8 @@ func build_all_near(focus: Vector3) -> void:
 	update_stream(focus)
 	while busy():
 		build_next(1000.0)
+	if photos:
+		photos.load_all()
 	tet.flush()
 
 func _build_chunk(k: Vector2i) -> void:
@@ -601,7 +816,7 @@ func _start_chunk(k: Vector2i) -> Dictionary:
 	var st: Array = job.steps
 	stalls[k] = []
 	for e in sides_by_chunk.get(k, []):
-		for side in [-1.0, 1.0]:
+		for side in ([-1.0, 1.0] if real == null else []):
 			var pos := {"at": -1.0}
 			st.append(func(): return _build_frontage(job, e, side, rng, pos))
 		for side in [-1.0, 1.0]:
@@ -612,9 +827,22 @@ func _start_chunk(k: Vector2i) -> Dictionary:
 		st.append(func():
 			_build_lanterns(job.solid, e)
 			return true)
-	st.append(func():
-		_build_block_fill(job.kit, k, rng)
-		return true)
+	if real == null:
+		st.append(func():
+			_build_block_fill(job.kit, k, rng)
+			return true)
+	else:
+		for i in real.by_chunk.get(k, []):
+			st.append(func():
+				real.build(self, job, i)
+				return true)
+		for l in real.lots.get(k, []):
+			st.append(func():
+				Facades.build(self, job, l)
+				return true)
+		st.append(func():
+			real.plant(job, k)
+			return true)
 	for id in landmarks_by_chunk.get(k, []):
 		st.append(func():
 			Landmarks.build(self, job.kit, job.signs, id, rng)
@@ -634,6 +862,20 @@ func _start_chunk(k: Vector2i) -> Dictionary:
 func _cell(job: Dictionary, e: int, t: float) -> MeshKit:
 	## Mỗi con phố chia đôi: đồ nhỏ của từng nửa hiện và ẩn riêng theo khoảng cách.
 	var key := e * 2 + (1 if t > 0.5 else 0)
+	if not job.cells.has(key):
+		var f := MeshKit.new()
+		f.near = MeshKit.new()
+		f.mid = MeshKit.new()
+		for k: MeshKit in [f, f.near, f.mid]:
+			k.dark = job.dark
+			k.leaf = job.leaf
+			k.detail = 0.55 if Gfx.level == 0 else 1.0
+		job.cells[key] = f
+	return job.cells[key]
+
+func _cell_at(job: Dictionary, p: Vector3) -> MeshKit:
+	## Như _cell nhưng chia theo ô vuông, cho nhà không gắn với đoạn phố nào.
+	var key := Vector2i(floori(p.x / 47.0), floori(p.z / 47.0))
 	if not job.cells.has(key):
 		var f := MeshKit.new()
 		f.near = MeshKit.new()
@@ -708,6 +950,18 @@ func _footprint_ok(xf: Transform3D, w: float, depth: float) -> bool:
 				return false
 	return true
 
+func _fit_depth(xf: Transform3D, want: float) -> float:
+	## Ô phố thật có chỗ rất nông: nhà hai mặt phố chia đôi khoảng đất ở giữa. Trả về 0 nếu không đủ chỗ.
+	var free := 2.0
+	while free < want * 2.0:
+		var q: Vector3 = xf * Vector3(0, 0, free)
+		if CityMap.is_water(Vector2(q.x, q.z), 3.0):
+			return minf(want, free - 1.0) if free > 6.0 else 0.0
+		if map.is_drivable(q, 0.0):
+			return minf(want, free * 0.5) if free > 10.0 else 0.0
+		free += 1.5
+	return want
+
 func _build_frontage(job: Dictionary, e: int, side: float, rng: RandomNumberGenerator, state: Dictionary) -> bool:
 	## Mỗi lần gọi dựng ba căn; trả về true khi hết dãy.
 	var ed: Dictionary = map.edges[e]
@@ -720,9 +974,10 @@ func _build_frontage(job: Dictionary, e: int, side: float, rng: RandomNumberGene
 	var basis := Basis(xaxis, Vector3.UP, out)
 	var half := map.half_corridor(e)
 	var dist := map.district_at(Vector2(a.x, a.z).lerp(Vector2(b.x, b.z), 0.5))
-	var start := node_radius(ed.a) + 0.5
-	var stop := len - node_radius(ed.b) - 0.5
-	var pos: float = start if state.at < 0.0 else state.at
+	var start := _bend_side(e, ed.a, side) + 0.5
+	var stop := len - _bend_side(e, ed.b, side) - 0.5
+	var pos: float = start if not state.has("on") else state.at
+	state.on = true
 	var guard := 0
 	while pos < stop - 3.0:
 		guard += 1
@@ -743,7 +998,9 @@ func _build_frontage(job: Dictionary, e: int, side: float, rng: RandomNumberGene
 		var center := a + dir * (pos + w * 0.5) + out * half
 		var xf := Transform3D(basis, center)
 		var depth := rng.randf_range(11.0, 17.0)
-		if _footprint_ok(xf, w, depth):
+		if not CityMap.real.is_empty():
+			depth = _fit_depth(xf, depth)
+		if depth > 0.0 and _footprint_ok(xf, w, depth):
 			Houses.build(job.kit, job.signs, xf, w, depth, dist, rng, ed.kind, PALETTE.get(dist, PALETTE.dongda), _cell(job, e, pos / len))
 		pos += w + (0.0 if rng.randf() < 0.85 else rng.randf_range(0.5, 2.0))
 	return true
@@ -757,6 +1014,8 @@ func _build_block_fill(kit: MeshKit, k: Vector2i, rng: RandomNumberGenerator) ->
 		var p := c + Vector3(rng.randf_range(-CHUNK * 0.5, CHUNK * 0.5), 0, rng.randf_range(-CHUNK * 0.5, CHUNK * 0.5))
 		var ne := map.nearest_edge(p)
 		var clear := 26.0
+		if not CityMap.real.is_empty() and (ne.edge < 0 or map.edges[ne.edge].kind == CityMap.Kind.BRIDGE):
+			continue      # bãi giữa sông, chỗ xa phố: để trống
 		if ne.edge >= 0 and ne.dist < map.half_corridor(ne.edge) + clear:
 			continue
 		if CityMap.is_water(Vector2(p.x, p.z), 12.0):
@@ -787,11 +1046,11 @@ func _build_street_props(job: Dictionary, e: int, rng: RandomNumberGenerator, si
 	var len := a.distance_to(b)
 	var dir := (b - a).normalized()
 	var right := dir.cross(Vector3.UP)
-	var w: float = CityMap.WIDTH[ed.kind] * 0.5
-	var sw: float = CityMap.SIDEWALK[ed.kind]
+	var w: float = CityMap.road_w(ed) * 0.5
+	var sw: float = CityMap.walk_w(ed)
 	var dist := map.district_at(Vector2(a.x, a.z))
-	var start := node_radius(ed.a) + 2.0
-	var stop := len - node_radius(ed.b) - 2.0
+	var start := arm_trim(e, ed.a) + 2.0
+	var stop := len - arm_trim(e, ed.b) - 2.0
 	var pole_col := Color("#7d7a74")
 	var curb_off: float = w + 0.45 if ed.kind != CityMap.Kind.ALLEY else w + 0.3
 	var prev := Vector3.INF
@@ -822,6 +1081,9 @@ func _build_street_props(job: Dictionary, e: int, rng: RandomNumberGenerator, si
 		var t := start + rng.randf_range(4, 12)
 		while t < stop:
 			var p: Vector3 = a + dir * t + right * side * (w + sw * 0.55)
+			if real != null and real.tree_near(p, 7.0):
+				t += 8.0
+				continue
 			var th := rng.randf_range(4.5, 7.5)
 			kit.tree(p, th + 1.2, rng.randf_range(6.0, 8.5), rng)
 			kit.pool(Vector3(p.x, 0.222, p.z), 1.5, 0.55)
@@ -836,6 +1098,9 @@ func _build_street_props(job: Dictionary, e: int, rng: RandomNumberGenerator, si
 			var fine := _cell(job, e, t2 / len)
 			if roll < 0.45:
 				var n := rng.randi_range(2, 6)
+				if ed.kind == CityMap.Kind.ALLEY and w < 2.1:      # ngõ hẹp mà dựng xe ngang thì bít lối
+					n = 0
+					t2 += 3.0
 				for i in n:
 					var bp: Vector3 = base + dir * i * 0.8
 					fine.pool(Vector3(bp.x, 0.18 if ed.kind != CityMap.Kind.ALLEY else 0.05, bp.z), 0.55, 0.75, 1.9, atan2(right.x, right.z) * side)
@@ -863,11 +1128,11 @@ func _build_lanterns(kit: MeshKit, e: int) -> void:
 	var b: Vector3 = map.nodes[ed.b]
 	var dir := (b - a).normalized()
 	var right := dir.cross(Vector3.UP)
-	var w: float = CityMap.WIDTH[ed.kind] * 0.5
-	var sw: float = CityMap.SIDEWALK[ed.kind]
+	var w: float = CityMap.road_w(ed) * 0.5
+	var sw: float = CityMap.walk_w(ed)
 	var dist := map.district_at(Vector2(a.x, a.z))
-	var start := node_radius(ed.a) + 2.0
-	var stop := a.distance_to(b) - node_radius(ed.b) - 2.0
+	var start := arm_trim(e, ed.a) + 2.0
+	var stop := a.distance_to(b) - arm_trim(e, ed.b) - 2.0
 	if dist == "phoco" and ed.kind == CityMap.Kind.STREET:
 		var t3 := start + 6.0
 		while t3 < stop - 4.0:

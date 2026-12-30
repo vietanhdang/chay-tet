@@ -174,7 +174,7 @@ static func _home_marker(kit: MeshKit, signs: MeshKit, cb: CityBuilder, id: Stri
 	var d := cb.map.edge_dir(e)
 	var out: Vector3 = d.cross(Vector3.UP) * cp.side
 	var xaxis := Vector3.UP.cross(out)
-	var front: Vector3 = cp.pos + out * (CityMap.SIDEWALK[cb.map.edges[e].kind] + 0.4)
+	var front: Vector3 = cp.pos + out * (CityMap.walk_w(cb.map.edges[e]) + 0.4)
 	var xf := Transform3D(Basis(xaxis, Vector3.UP, out), front)
 	Houses.big_sign(signs, kit, xf, "NHÀ TRỌ", 4.2, 3.2, -0.4)
 	# đèn ống trước cửa phòng trọ

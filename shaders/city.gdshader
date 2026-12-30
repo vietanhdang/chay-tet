@@ -97,9 +97,16 @@ void fragment() {
 			if (kind == 3) {
 				vec2 c = vec2(q.x / 3.1, q.y / 3.3);
 				vec2 f = fract(c);
-				float w = step(0.3, f.x) * step(f.x, 0.68) * step(0.32, f.y) * step(f.y, 0.76) * step(0.5, floor(c.y) + 0.6);
 				float r = hash(floor(c));
-				col = mix(col, vec3(0.05, 0.075, 0.1) + r * 0.05, w * 0.9);
+				float has = step(0.18, fract(r * 17.0)) * step(0.5, floor(c.y) + 0.6);      // ô nào cũng có cửa thì trông giả
+				float w = step(0.33, f.x) * step(f.x, 0.67) * step(0.32, f.y) * step(f.y, 0.74) * has;
+				// khuôn cửa sáng, bệ cửa có vệt nước, song giữa
+				float trim = step(0.30, f.x) * step(f.x, 0.70) * step(0.28, f.y) * step(f.y, 0.765) * has - w;
+				float drip = has * step(0.3, f.x) * step(f.x, 0.7) * smoothstep(0.0, 0.28, f.y) * step(f.y, 0.28);
+				float bar = max(step(abs(f.x - 0.5), 0.012), step(abs(f.y - 0.6), 0.01));
+				col = mix(col * (1.0 - 0.25 * drip), col * 1.35 + 0.05, trim);
+				vec3 pane = mix(vec3(0.05, 0.075, 0.1) + r * 0.05, vec3(0.2, 0.26, 0.24), step(0.72, r));
+				col = mix(col, mix(pane, vec3(0.32, 0.31, 0.28), bar), w * 0.92);
 				emi = vec3(1.0, 0.78, 0.48);
 				glow = w * step(0.55, r) * 0.6;
 			}

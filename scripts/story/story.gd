@@ -86,6 +86,8 @@ func _label_of(where, fallback: String = "") -> String:
 
 func fare_for(a: Vector3, b: Vector3) -> int:
 	var d := a.distance_to(b) * 1.3
+	if not CityMap.real.is_empty():      # phố thật nhiều đường một chiều, phải vòng: tính theo quãng đường đi thật
+		d = maxf(d, map.route_len(a, b))
 	var vkm := d * 2.2 / 1000.0
 	return int(round((12000.0 + vkm * 10500.0) * Game.surge() / 1000.0)) * 1000
 
@@ -206,7 +208,7 @@ func make_from(arch: Dictionary, from: Vector3, at = null) -> Dictionary:
 			names = ["em Hà"] if female else ["cậu Minh"]
 	var name: String = arch.get("name", names[rng.randi() % names.size()])
 	# điểm đón gần, điểm trả theo kiểu khách
-	var pk: Vector3 = at if at != null else _random_curb_near(from, 120.0, 520.0)
+	var pk: Vector3 = at if at != null else _random_curb_near(from, 120.0, 520.0 * CityMap.reach())
 	var drop: Vector3
 	var drop_label := ""
 	if arch.has("drops"):
@@ -214,7 +216,7 @@ func make_from(arch: Dictionary, from: Vector3, at = null) -> Dictionary:
 		drop = _pos_of(id)
 		drop_label = CityMap.LANDMARKS[id].name
 	else:
-		drop = _random_curb_near(pk, 500.0, 1300.0)
+		drop = _random_curb_near(pk, 500.0 * CityMap.reach(), 1300.0 * CityMap.reach())
 		var ne := map.nearest_edge(drop, false)
 		drop_label = map.edges[ne.edge].name if ne.edge >= 0 else "điểm trả"
 	var pne := map.nearest_edge(pk, false)
